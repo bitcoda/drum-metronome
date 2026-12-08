@@ -93,6 +93,21 @@ dialog form{display:grid;gap:10px}
 .two{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .acts{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:4px}
 .del{color:#d33}
+.live{margin-top:14px;background:#111214;color:#f1efe9;border-radius:18px;padding:14px 16px 16px;border:2px solid #33363e}
+.live[data-lv=ok]{border-color:var(--lamp)}.live[data-lv=warn]{border-color:#ffb020}.live[data-lv=bad]{border-color:#ff3b30}
+.lh{display:flex;align-items:center;gap:10px}.lh b{font-size:15px}.lh span{flex:1;font-size:13px;color:#9a9ca4}
+.lh button,.live .go button{background:#22242a;color:#f1efe9;border-color:#33363e}
+.lv{display:flex;align-items:baseline;justify-content:center;gap:12px;margin:6px 0}
+.lv output{font:800 clamp(64px,20vw,96px)/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.lv span{font:600 22px "Barlow Condensed","Noto Sans KR",sans-serif}
+.live[data-lv=ok] .lv span{color:var(--lamp)}.live[data-lv=warn] .lv span{color:#ffb020}.live[data-lv=bad] .lv span{color:#ff5a4f}
+.meter{position:relative;height:14px;border-radius:7px;background:linear-gradient(90deg,#ff3b30,#ffb020 30%,#3ddc84 45%,#3ddc84 55%,#ffb020 70%,#ff3b30)}
+.meter i{position:absolute;left:50%;top:-3px;bottom:-3px;width:2px;background:#fff8}
+.meter b{position:absolute;left:50%;top:-6px;width:6px;height:26px;margin-left:-3px;border-radius:3px;background:#fff;box-shadow:0 0 8px #000;transition:left .3s}
+.lvlab{display:flex;justify-content:space-between;font-size:12px;color:#9a9ca4;margin-top:6px}
+.live .fig{position:relative;height:130px;margin-top:10px}.live .fig canvas{position:absolute;inset:0;width:100%;height:100%;color:#f1efe9}
+.live .hint{color:#c9cbd1}.live .go{margin-top:8px}.live .cst{margin:0;color:#9a9ca4}.live select{background:#22242a;color:#f1efe9;border-color:#33363e}
+@media(prefers-reduced-motion:reduce){.meter b{transition:none}}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){.lamps i{transition:none}}
 </style>
@@ -125,6 +140,16 @@ dialog form{display:grid;gap:10px}
   </div>
 </section>
 
+<section class="live" id="live" hidden aria-label="실시간 템포">
+  <div class="lh"><b>실시간 템포</b><span id="lvState"></span><button id="lvClose" aria-label="닫기">닫기</button></div>
+  <div class="lv"><output id="lvBpm">--</output><span id="lvDiff"></span></div>
+  <div class="meter"><i></i><b id="lvNeedle"></b></div>
+  <div class="lvlab"><span>느려짐 −8%</span><span id="lvTarget"></span><span>+8% 빨라짐</span></div>
+  <div class="fig"><canvas id="lvGraph"></canvas></div>
+  <p class="hint" id="lvSum"></p>
+  <div class="go"><button id="lvBtn">■ 감시 정지</button><label class="cst">감도<select id="sens"><option value="2">낮음</option><option value="1.5">보통</option><option value="1.1">높음</option></select></label></div>
+</section>
+
 <section class="card" id="card" hidden aria-label="선택한 곡">
   <div class="ch"><b id="cTitle"></b><span id="cSub"></span></div>
   <div class="cbtn">
@@ -132,6 +157,7 @@ dialog form{display:grid;gap:10px}
     <a class="btn" id="cLink" target="_blank" rel="noopener">음원 열기 ↗</a>
   </div>
   <label class="cst">카운트인 소리<select id="cStyle"><option value="1">4분 클릭</option><option value="2">8분 클릭 (8비트)</option><option value="4">16분 클릭</option><option value="g">기본 리듬으로</option></select></label>
+  <div class="cbtn"><label class="auto"><input type="checkbox" id="mon"> 카운트인 후 템포 감시 (마이크)</label><button id="monBtn">템포 감시 시작</button></div>
   <div class="memo" id="cMemo"></div>
   <div class="rh"><b>기본 리듬</b>
     <div class="seg"><button data-v="staff" aria-pressed="true">악보</button><button data-v="grid" aria-pressed="false">그리드</button></div>
@@ -283,14 +309,14 @@ function schedule(){
   while(running&&!ending&&next<ctx.currentTime+.12){
     if(mode==='groove'||(mode==='count'&&cStyle==='g')){
       const s=cur();if(!s)break;const n=stepsPer(st.beats,st.unit),bars=s.rhythm;
-      if(mode==='count'&&gs>=countTotal*beatLen(st.unit)){ending=true;const left=next;setTimeout(()=>{if(ending)stop()},Math.max(0,(left-ctx.currentTime)*1000)+60);break}
+      if(mode==='count'&&gs>=countTotal*beatLen(st.unit)){ending=true;const left=next;setTimeout(()=>{if(ending){stop();countDone()}},Math.max(0,(left-ctx.currentTime)*1000)+60);break}
       const bar=Math.floor(gs/n)%bars.length,i=gs%n;
       for(const r of ROWS){const v=bars[bar][r.k][i];if(v!=='0')drum(r.k,v,next)}
       visQ.push({t:next,beat:Math.floor(i/beatLen(st.unit)),bar,step:i,cbar:mode==='count'?Math.floor(gs/n)+1:0});
       next+=60/st.bpm/beatLen(st.unit);gs++;continue;
     }
     const per=mode==='count'?+cStyle||1:st.sub,beatIdx=Math.floor(tick/per),beat=beatIdx%st.beats,isBeat=tick%per===0;
-    if(mode==='count'&&beatIdx>=countTotal){ending=true;const left=next;setTimeout(()=>{if(ending)stop()},Math.max(0,(left-ctx.currentTime)*1000)+60);break}
+    if(mode==='count'&&beatIdx>=countTotal){ending=true;const left=next;setTimeout(()=>{if(ending){stop();countDone()}},Math.max(0,(left-ctx.currentTime)*1000)+60);break}
     click(next,isBeat?(beat===0&&st.acc?0:1):2);
     if(isBeat)visQ.push({t:next,beat,cbar:mode==='count'?Math.floor(beatIdx/st.beats)+1:0});
     next+=60/st.bpm/per;tick++;
@@ -312,13 +338,14 @@ function playhead(bar,step){
   document.querySelectorAll(`.grid[data-bar="${bar}"] button[data-i="${step}"]`).forEach(c=>c.classList.add('ph'));
 }
 async function start(m){
-  try{if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();const lim=ctx.createDynamicsCompressor();lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.001;lim.release.value=.05;out=ctx.createGain();out.gain.value=1.6;out.connect(lim).connect(ctx.destination)}await ctx.resume()}catch(e){$('now').textContent='이 브라우저에서는 소리를 낼 수 없어요';return}
+  try{await ensureCtx()}catch(e){$('now').textContent='이 브라우저에서는 소리를 낼 수 없어요';return}
   if(!noise){noise=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
   const s=cur();if(m==='count'){if(!s)return;countTotal=(+s.count||4)*st.beats}
   mode=m;running=true;ending=false;tick=0;gs=0;next=ctx.currentTime+.06;visQ.length=0;
   schedule();timer=setInterval(schedule,25);requestAnimationFrame(draw);
   ui();
 }
+function countDone(){if($('mon').checked)startMon()}
 function stop(){
   running=false;ending=false;clearInterval(timer);visQ.length=0;
   for(const l of $('lamps').children)l.classList.remove('on');
@@ -434,6 +461,7 @@ $('list').onclick=e=>{
   if(ed)return openEd(ed.dataset.ed);
   if(!p)return;const s=songs.find(x=>x.id===p.dataset.id);if(!s)return;
   if(running)stop();sel=s.id;ls.set(SELK,sel);editing=false;apply(s);render();
+  stopMon();if($('mon').checked)getMic().catch(()=>{});
   if($('auto').checked)start('count');
   $('card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
 };
@@ -463,6 +491,110 @@ async function keepAwake(){
 keepAwake();
 document.addEventListener('visibilitychange',keepAwake);
 document.addEventListener('pointerdown',keepAwake);
+
+// ---------- live tempo monitor (마이크로 실시간 템포 감시) ----------
+const MONK='drum-metro-mon',SENK='drum-metro-sens';
+$('mon').checked=ls.get(MONK)==='1';
+$('mon').onchange=e=>{ls.set(MONK,e.target.checked?'1':'0');if(e.target.checked)getMic().catch(micFail)};
+$('sens').value=ls.get(SENK)||'1.5';$('sens').onchange=e=>ls.set(SENK,e.target.value);
+let raw=[],mic=null,micNode=null,monOn=false,monT0=0,onsets=[],hist=[],odf=[],prevE=[[0,0,0],[0,0,0]],lastOn=-1,monTimer=null,shown=null,pk={v:0,t:0,rise:false};
+function ensureCtx(){
+  if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();const lim=ctx.createDynamicsCompressor();lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.001;lim.release.value=.05;out=ctx.createGain();out.gain.value=1.6;out.connect(lim).connect(ctx.destination)}
+  return ctx.resume();
+}
+function getMic(){
+  if(mic&&mic.active)return Promise.resolve(mic);
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return Promise.reject(new Error('nomic'));
+  return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}).then(s=>mic=s);
+}
+function micFail(){$('live').hidden=false;$('lvState').textContent='마이크를 쓸 수 없어요. 설치한 앱에서 마이크 권한을 허용해 주세요.';$('lvBpm').textContent='--'}
+const WK=`class F extends AudioWorkletProcessor{constructor(){super();this.h=256;this.a=0;this.b=0;this.n=0;this.q=[]}
+process(inp){const c=inp[0];if(!c||!c.length)return true;const L=c[0],H=c[1]||c[0];
+for(let i=0;i<L.length;i++){this.a+=L[i]*L[i];this.b+=H[i]*H[i];if(++this.n===this.h){this.q.push(currentTime+i/sampleRate,this.a/this.h,this.b/this.h);this.a=0;this.b=0;this.n=0}}
+if(this.q.length>=30){this.port.postMessage(this.q);this.q=[]}return true}}registerProcessor('flux',F);`;
+async function buildMic(){
+  if(micNode&&micNode._s===mic)return;
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WK],{type:'text/javascript'})));
+  const src=ctx.createMediaStreamSource(mic),lo=ctx.createBiquadFilter(),hi=ctx.createBiquadFilter(),mg=ctx.createChannelMerger(2);
+  lo.type='lowpass';lo.frequency.value=130;hi.type='bandpass';hi.frequency.value=2500;hi.Q.value=.6;
+  src.connect(lo).connect(mg,0,0);src.connect(hi).connect(mg,0,1);
+  const w=new AudioWorkletNode(ctx,'flux',{numberOfInputs:1,numberOfOutputs:1,channelCount:2,channelCountMode:'explicit'});
+  const z=ctx.createGain();z.gain.value=0;mg.connect(w).connect(z).connect(ctx.destination);
+  w.port.onmessage=e=>{if(monOn)feed(e.data)};w._s=mic;micNode=w;
+}
+// onset detection: log-energy rise per band, adaptive threshold, peak picking
+function feed(q){
+  const k=+$('sens').value;
+  for(let j=0;j<q.length;j+=3){
+    const t=q[j],E=[q[j+1],q[j+2]];let v=0;
+    for(let b=0;b<2;b++){const l=Math.log10(E[b]+1e-10),p=Math.max(...prevE[b]);v+=(b?0.8:1)*Math.max(0,l-p);prevE[b].shift();prevE[b].push(l)}
+    odf.push(v);if(odf.length>190)odf.shift();
+    let m=0,s=0;for(const x of odf)m+=x;m/=odf.length;for(const x of odf)s+=(x-m)**2;s=Math.sqrt(s/odf.length);
+    const thr=Math.max(.12,m+k*s);
+    if(v>thr&&v>=pk.v){pk={v,t,rise:true}}
+    else if(pk.rise&&v<pk.v){if(pk.t-lastOn>.07){onsets.push({t:pk.t,w:Math.min(pk.v,3)});lastOn=pk.t}pk={v:0,t:0,rise:false}}
+  }
+  const cut=ctx.currentTime-20;while(onsets.length&&onsets[0].t<cut)onsets.shift();
+}
+// tempo search near the target, then a line fit of hits to the beat grid
+function estimate(target,W,prev){
+  const now=ctx.currentTime,os=onsets.filter(o=>o.t>now-W);if(os.length<6)return null;
+  let best=null;
+  for(let b=target*.8;b<=target*1.2;b+=.1){const T=60/b;let c1=0,s1=0,c2=0,s2=0,sw=0;
+    for(const o of os){const ph=2*Math.PI*o.t/T;c1+=o.w*Math.cos(ph);s1+=o.w*Math.sin(ph);c2+=o.w*Math.cos(2*ph);s2+=o.w*Math.sin(2*ph);sw+=o.w}
+    let sc=(Math.hypot(c1,s1)+.5*Math.hypot(c2,s2))/sw;if(prev)sc*=.75+.25*Math.exp(-(((b-prev)/(.04*prev))**2)/2);if(!best||sc>best.sc)best={b,sc,ph:Math.atan2(s1,c1)}}
+  if(best.b<target*.81||best.b>target*1.19)return null;
+  let T=60/best.b,t0=best.ph/(2*Math.PI)*T;
+  for(let it=0;it<2;it++){
+    let n=0,sk=0,st2=0,skk=0,skt=0,sw=0;
+    for(const o of os){const k=Math.round((o.t-t0)/T),r=o.t-t0-k*T;if(Math.abs(r)>.12*T)continue;const w=o.w;sw+=w;sk+=w*k;st2+=w*o.t;skk+=w*k*k;skt+=w*k*o.t;n++}
+    if(n<5)break;const den=sw*skk-sk*sk;if(Math.abs(den)<1e-9)break;
+    const Tn=(sw*skt-sk*st2)/den;if(Tn<T*.9||Tn>T*1.1)break;t0=(st2-Tn*sk)/sw;T=Tn;
+  }
+  return {bpm:60/T,conf:best.sc};
+}
+function tickMon(){
+  if(!monOn)return;const target=st.bpm,W=Math.max(5,2*st.beats*60/target);
+  const e=estimate(target,W,shown??target),el=ctx.currentTime-monT0;
+  if(!e||e.conf<.2||el<W*.9){$('lvState').textContent=onsets.length?'박을 찾는 중…':'소리를 기다리는 중…';return}
+  raw.push(e.bpm);if(raw.length>5)raw.shift();if(shown==null&&(raw.length<3||Math.abs(raw[raw.length-1]-raw[raw.length-2])/target>.03||Math.abs(raw[raw.length-2]-raw[raw.length-3])/target>.03)){$('lvState').textContent='박을 찾는 중…';return}const md=[...raw].sort((a,b)=>a-b)[raw.length>>1];shown=shown==null?md:shown*.5+md*.5;hist.push({t:el,b:shown});
+  const d=shown-target,pc=d/target*100,a=Math.abs(pc);
+  $('lvBpm').textContent=shown.toFixed(1);
+  $('lvDiff').textContent=(d>=0?'+':'')+d.toFixed(1)+(a<2?' 안정':d>0?' 빨라짐':' 느려짐');
+  $('live').dataset.lv=a<2?'ok':a<4?'warn':'bad';
+  $('lvNeedle').style.left=Math.max(0,Math.min(100,50+pc/8*50))+'%';
+  $('lvState').textContent=`${Math.floor(el/60)}:${String(Math.floor(el%60)).padStart(2,'0')} 경과`;
+  drawGraph();
+}
+const cv=$('lvGraph');
+function drawGraph(){
+  const W=cv.clientWidth,H=cv.clientHeight;if(!W||!H)return;const dpr=devicePixelRatio||1;cv.width=W*dpr;cv.height=H*dpr;
+  const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+  const tg=st.bpm,lo=tg*.9,hi=tg*1.1,y=b=>H-6-(Math.max(lo,Math.min(hi,b))-lo)/(hi-lo)*(H-12),tmax=Math.max(30,hist.length?hist[hist.length-1].t:0),x=t=>34+t/tmax*(W-40);
+  g.fillStyle='rgba(61,220,132,.14)';g.fillRect(34,y(tg*1.02),W-40,y(tg*.98)-y(tg*1.02));
+  g.strokeStyle='#f1efe9';g.globalAlpha=.5;g.setLineDash([4,4]);g.beginPath();g.moveTo(34,y(tg));g.lineTo(W-6,y(tg));g.stroke();g.setLineDash([]);g.globalAlpha=1;
+  g.fillStyle=g.strokeStyle;g.font='11px sans-serif';g.textAlign='right';g.fillText(String(Math.round(tg)),30,y(tg)+4);g.fillText(String(Math.round(hi)),30,12);g.fillText(String(Math.round(lo)),30,H-2);
+  if(hist.length<2)return;g.strokeStyle='#ff6a1a';g.lineWidth=2;g.beginPath();hist.forEach((p,i)=>i?g.lineTo(x(p.t),y(p.b)):g.moveTo(x(p.t),y(p.b)));g.stroke();
+}
+const roG=new ResizeObserver(drawGraph);roG.observe(cv);
+async function startMon(){
+  try{await ensureCtx();await getMic();await buildMic()}catch(e){micFail();return}
+  onsets=[];hist=[];odf=[];raw=[];shown=null;lastOn=-1;prevE=[[0,0,0],[0,0,0]];pk={v:0,t:0,rise:false};monT0=ctx.currentTime;monOn=true;
+  $('live').hidden=false;$('live').dataset.lv='';$('lvBpm').textContent='--';$('lvDiff').textContent='';$('lvSum').textContent='';
+  $('lvTarget').textContent=`목표 ${st.bpm}`;$('lvState').textContent='소리를 기다리는 중…';
+  clearInterval(monTimer);monTimer=setInterval(tickMon,500);monUi();drawGraph();
+}
+function stopMon(){
+  if(!monOn)return;monOn=false;clearInterval(monTimer);
+  if(hist.length){const bs=hist.map(h=>h.b),avg=bs.reduce((a,b)=>a+b,0)/bs.length,ok=bs.filter(b=>Math.abs(b-st.bpm)/st.bpm<.02).length/bs.length;
+    $('lvSum').textContent=`평균 ${avg.toFixed(1)} · 최저 ${Math.min(...bs).toFixed(1)} · 최고 ${Math.max(...bs).toFixed(1)} · 목표 ±2% 안 ${Math.round(ok*100)}%`}
+  $('lvState').textContent='정지됨';monUi();
+}
+function monUi(){$('lvBtn').textContent=monOn?'■ 감시 정지':'▶ 다시 감시';$('monBtn').textContent=monOn?'■ 템포 감시 정지':'템포 감시 시작'}
+$('lvBtn').onclick=()=>monOn?stopMon():startMon();
+$('monBtn').onclick=()=>monOn?stopMon():startMon();
+$('lvClose').onclick=()=>{stopMon();$('live').hidden=true};
+
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
