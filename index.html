@@ -117,7 +117,7 @@ dialog form{display:grid;gap:10px}
   <div class="row">
     <label>강박 액센트 (Accent)<select id="acc"><option value="1">켜기</option><option value="0">끄기</option></select></label>
     <label>소리<select id="snd"><option value="beep">전자음</option><option value="wood">우드블록</option></select></label>
-    <label>음량<input type="range" id="vol" min="0" max="100" value="80"></label>
+    <label>음량 <span id="volV">100%</span><input type="range" id="vol" min="0" max="200" value="100"></label>
   </div>
   <div class="go">
     <button id="play">▶ 시작</button>
@@ -240,7 +240,8 @@ $('auto').checked=ls.get(AUTOK)!=='0';
 $('auto').onchange=e=>ls.set(AUTOK,e.target.checked?'1':'0');
 const cur=()=>songs.find(s=>s.id===sel);
 
-const st={bpm:120,beats:4,unit:4,sub:1,acc:1,snd:'beep',vol:.8};
+const st={bpm:120,beats:4,unit:4,sub:1,acc:1,snd:'beep',vol:1};
+const VK='drum-metro-vol';{const v=+ls.get(VK);if(v>0&&v<=200){st.vol=v/100;$('vol').value=v;$('volV').textContent=v+'%'}}
 const opts=n=>Array.from({length:12},(_,i)=>`<option value="${i+1}"${i+1===n?' selected':''}>${i+1}</option>`).join('');
 $('beats').innerHTML=opts(4);$('fBeats').innerHTML=opts(4);
 function lamps(){$('lamps').innerHTML=Array.from({length:st.beats},(_,i)=>`<i class="${i===0&&st.acc?'a':''}"></i>`).join('')}
@@ -249,17 +250,17 @@ lamps();
 
 // ---------- audio ----------
 let cStyle=ls.get(CSK)||'2';$('cStyle').value=cStyle;$('cStyle').onchange=e=>{cStyle=e.target.value;ls.set(CSK,cStyle);if(running&&mode==='count')stop()};
-let ctx=null,noise=null,timer=null,next=0,tick=0,running=false,ending=false,mode='metro',countTotal=0,gs=0;const visQ=[];
+let out=null,ctx=null,noise=null,timer=null,next=0,tick=0,running=false,ending=false,mode='metro',countTotal=0,gs=0;const visQ=[];
 function click(t,level){
   const o=ctx.createOscillator(),g=ctx.createGain();
   const f=st.snd==='beep'?[1600,1000,700][level]:[1250,880,620][level];
   o.type=st.snd==='beep'?'square':'triangle';o.frequency.value=f;
-  const peak=st.vol*[1,.7,.4][level]*(st.snd==='beep'?.35:.9);
+  const peak=st.vol*[1,.75,.45][level]*(st.snd==='beep'?.8:1.3);
   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+.001);
-  g.gain.exponentialRampToValueAtTime(.0001,t+(st.snd==='beep'?.05:.035));
-  o.connect(g).connect(ctx.destination);o.start(t);o.stop(t+.08);
+  g.gain.exponentialRampToValueAtTime(.0001,t+(st.snd==='beep'?.07:.05));
+  o.connect(g).connect(out);o.start(t);o.stop(t+.08);
 }
-function env(t,peak,dec){const g=ctx.createGain();g.gain.setValueAtTime(Math.max(peak,.0002),t);g.gain.exponentialRampToValueAtTime(.0001,t+dec);g.connect(ctx.destination);return g}
+function env(t,peak,dec){const g=ctx.createGain();g.gain.setValueAtTime(Math.max(peak,.0002),t);g.gain.exponentialRampToValueAtTime(.0001,t+dec);g.connect(out);return g}
 function nz(t,type,freq,peak,dec,q){
   const s=ctx.createBufferSource();s.buffer=noise;const f=ctx.createBiquadFilter();f.type=type;f.frequency.value=freq;if(q)f.Q.value=q;
   s.connect(f).connect(env(t,peak,dec));s.start(t);s.stop(t+dec+.02);
@@ -311,7 +312,7 @@ function playhead(bar,step){
   document.querySelectorAll(`.grid[data-bar="${bar}"] button[data-i="${step}"]`).forEach(c=>c.classList.add('ph'));
 }
 async function start(m){
-  try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();await ctx.resume()}catch(e){$('now').textContent='이 브라우저에서는 소리를 낼 수 없어요';return}
+  try{if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();const lim=ctx.createDynamicsCompressor();lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.001;lim.release.value=.05;out=ctx.createGain();out.gain.value=1.6;out.connect(lim).connect(ctx.destination)}await ctx.resume()}catch(e){$('now').textContent='이 브라우저에서는 소리를 낼 수 없어요';return}
   if(!noise){noise=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
   const s=cur();if(m==='count'){if(!s)return;countTotal=(+s.count||4)*st.beats}
   mode=m;running=true;ending=false;tick=0;gs=0;next=ctx.currentTime+.06;visQ.length=0;
@@ -341,7 +342,7 @@ $('unit').onchange=e=>{st.unit=+e.target.value};
 $('sub').onchange=e=>{st.sub=+e.target.value;restartIfRunning()};
 $('acc').onchange=e=>{st.acc=+e.target.value;lamps()};
 $('snd').onchange=e=>{st.snd=e.target.value};
-$('vol').oninput=e=>{st.vol=e.target.value/100};
+$('vol').oninput=e=>{st.vol=e.target.value/100;$('volV').textContent=e.target.value+'%';ls.set(VK,e.target.value)};
 document.addEventListener('keydown',e=>{if(e.code==='Space'&&!$('dlg').open&&!/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName)){e.preventDefault();toggle('metro')}});
 let taps=[];
 $('tap').onclick=()=>{const n=performance.now();taps=taps.filter(t=>n-t<2500);taps.push(n);
