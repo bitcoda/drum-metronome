@@ -1,0 +1,17 @@
+{
+  "name": "드럼 메트로놈",
+  "short_name": "메트로놈",
+  "description": "드럼 연습용 메트로놈: 카운트인, 곡 목록, 메모, 기본 리듬 악보",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#16171a",
+  "theme_color": "#16171a",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
