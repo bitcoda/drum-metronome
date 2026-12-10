@@ -108,6 +108,10 @@ dialog form{display:grid;gap:10px}
 .live .fig{position:relative;height:130px;margin-top:10px}.live .fig canvas{position:absolute;inset:0;width:100%;height:100%;color:#f1efe9}
 .live .hint{color:#c9cbd1}.live .go{margin-top:8px}.live .cst{margin:0;color:#9a9ca4}.live select{background:#22242a;color:#f1efe9;border-color:#33363e}
 @media(prefers-reduced-motion:reduce){.meter b{transition:none}}
+.inrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#9a9ca4;margin:2px 0 12px}
+.inrow i{width:14px;height:14px;border-radius:50%;background:#30333a;flex:none}.inrow i.on{background:#ff6a1a;box-shadow:0 0 10px #ff6a1a}
+.lvl{flex:1;height:6px;border-radius:3px;background:#30333a;overflow:hidden}.lvl b{display:block;height:100%;width:0;background:#3ddc84}
+#lvCnt{min-width:5.5em;text-align:right;font-variant-numeric:tabular-nums}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){.lamps i{transition:none}}
 </style>
@@ -143,6 +147,7 @@ dialog form{display:grid;gap:10px}
 <section class="live" id="live" hidden aria-label="실시간 템포">
   <div class="lh"><b>실시간 템포</b><span id="lvState"></span><button id="lvClose" aria-label="닫기">닫기</button></div>
   <div class="lv"><output id="lvBpm">--</output><span id="lvDiff"></span></div>
+  <div class="inrow"><i id="lvHit"></i><span>마이크</span><div class="lvl"><b id="lvLvl"></b></div><span id="lvCnt">타격 0</span></div>
   <div class="meter"><i></i><b id="lvNeedle"></b></div>
   <div class="lvlab"><span>느려짐 −8%</span><span id="lvTarget"></span><span>+8% 빨라짐</span></div>
   <div class="fig"><canvas id="lvGraph"></canvas></div>
@@ -523,17 +528,19 @@ async function buildMic(){
   w.port.onmessage=e=>{if(monOn)feed(e.data)};w._s=mic;micNode=w;
 }
 // onset detection: log-energy rise per band, adaptive threshold, peak picking
+let hits=0,hitT=null;
 function feed(q){
-  const k=+$('sens').value;
+  const k=+$('sens').value;let mx=0;
   for(let j=0;j<q.length;j+=3){
-    const t=q[j],E=[q[j+1],q[j+2]];let v=0;
+    const t=q[j],E=[q[j+1],q[j+2]];let v=0;mx=Math.max(mx,E[0],E[1]);
     for(let b=0;b<2;b++){const l=Math.log10(E[b]+1e-10),p=Math.max(...prevE[b]);v+=(b?0.8:1)*Math.max(0,l-p);prevE[b].shift();prevE[b].push(l)}
     odf.push(v);if(odf.length>190)odf.shift();
     let m=0,s=0;for(const x of odf)m+=x;m/=odf.length;for(const x of odf)s+=(x-m)**2;s=Math.sqrt(s/odf.length);
     const thr=Math.max(.12,m+k*s);
     if(v>thr&&v>=pk.v){pk={v,t,rise:true}}
-    else if(pk.rise&&v<pk.v){if(pk.t-lastOn>.07){onsets.push({t:pk.t,w:Math.min(pk.v,3)});lastOn=pk.t}pk={v:0,t:0,rise:false}}
+    else if(pk.rise&&v<pk.v){if(pk.t-lastOn>.07){onsets.push({t:pk.t,w:Math.min(pk.v,3)});lastOn=pk.t;hit()}pk={v:0,t:0,rise:false}}
   }
+  $('lvLvl').style.width=Math.max(0,Math.min(100,(10*Math.log10(mx+1e-12)+70)/60*100))+'%';
   const cut=ctx.currentTime-20;while(onsets.length&&onsets[0].t<cut)onsets.shift();
 }
 // tempo search near the target, then a line fit of hits to the beat grid
@@ -553,10 +560,19 @@ function estimate(target,W,prev){
   }
   return {bpm:60/T,conf:best.sc};
 }
+function hit(){hits++;$('lvCnt').textContent='타격 '+hits;const h=$('lvHit');h.classList.add('on');clearTimeout(hitT);hitT=setTimeout(()=>h.classList.remove('on'),90)}
+// fallback: tempo from recent hit gaps when it is too far from the target to lock
+function roughBpm(target){
+  const os=onsets.filter(o=>o.t>ctx.currentTime-6);if(os.length<5)return null;
+  const g=[];for(let i=1;i<os.length;i++)g.push(os[i].t-os[i-1].t);g.sort((a,b)=>a-b);let b=60/g[g.length>>1];
+  while(b>target*1.45)b/=2;while(b<target/1.45)b*=2;return b;
+}
+function rough(target){const b=roughBpm(target);if(b&&Math.abs(b-target)/target>.19){$('lvState').textContent=`대략 ${b.toFixed(0)} BPM으로 들려요. 목표 ${target}와 차이가 커서 측정하지 않아요.`;return true}return false}
 function tickMon(){
   if(!monOn)return;const target=st.bpm,W=Math.max(5,2*st.beats*60/target);
   const e=estimate(target,W,shown??target),el=ctx.currentTime-monT0;
-  if(!e||e.conf<.2||el<W*.9){$('lvState').textContent=onsets.length?'박을 찾는 중…':'소리를 기다리는 중…';return}
+  if(!e||e.conf<.2||el<W*.9){$('lvState').textContent=onsets.length?'박을 찾는 중…':'소리를 기다리는 중…';rough(target);return}
+  {const rb=roughBpm(target);if(rb&&Math.abs(rb-target)/target>.19&&Math.abs(rb-e.bpm)/e.bpm>.1){rough(target);return}}
   raw.push(e.bpm);if(raw.length>5)raw.shift();if(shown==null&&(raw.length<3||Math.abs(raw[raw.length-1]-raw[raw.length-2])/target>.03||Math.abs(raw[raw.length-2]-raw[raw.length-3])/target>.03)){$('lvState').textContent='박을 찾는 중…';return}const md=[...raw].sort((a,b)=>a-b)[raw.length>>1];shown=shown==null?md:shown*.5+md*.5;hist.push({t:el,b:shown});
   const d=shown-target,pc=d/target*100,a=Math.abs(pc);
   $('lvBpm').textContent=shown.toFixed(1);
@@ -579,7 +595,7 @@ function drawGraph(){
 const roG=new ResizeObserver(drawGraph);roG.observe(cv);
 async function startMon(){
   try{await ensureCtx();await getMic();await buildMic()}catch(e){micFail();return}
-  onsets=[];hist=[];odf=[];raw=[];shown=null;lastOn=-1;prevE=[[0,0,0],[0,0,0]];pk={v:0,t:0,rise:false};monT0=ctx.currentTime;monOn=true;
+  onsets=[];hist=[];odf=[];raw=[];shown=null;hits=0;$('lvCnt').textContent='타격 0';lastOn=-1;prevE=[[0,0,0],[0,0,0]];pk={v:0,t:0,rise:false};monT0=ctx.currentTime;monOn=true;
   $('live').hidden=false;$('live').dataset.lv='';$('lvBpm').textContent='--';$('lvDiff').textContent='';$('lvSum').textContent='';
   $('lvTarget').textContent=`목표 ${st.bpm}`;$('lvState').textContent='소리를 기다리는 중…';
   clearInterval(monTimer);monTimer=setInterval(tickMon,500);monUi();drawGraph();
