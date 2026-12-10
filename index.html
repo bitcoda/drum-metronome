@@ -123,7 +123,7 @@ dialog form{display:grid;gap:10px}
 </head>
 <body>
 <main>
-<h1>드럼 메트로놈 <small style="font-size:12px;font-weight:400;color:var(--mute)">버전 v9 · 12월 10일</small></h1>
+<h1>드럼 메트로놈 <small style="font-size:12px;font-weight:400;color:var(--mute)">버전 v10 · 12월 10일</small></h1>
 <section class="unit" aria-label="메트로놈">
   <div class="now" id="now">곡을 선택하지 않음</div>
   <div class="recdot" id="recDot" hidden></div>
@@ -170,6 +170,7 @@ dialog form{display:grid;gap:10px}
   <label class="cst">카운트인 소리<select id="cStyle"><option value="1">4분 클릭</option><option value="2">8분 클릭 (8비트)</option><option value="4">16분 클릭</option><option value="g">기본 리듬으로</option></select></label>
   <div class="cbtn"><label class="auto"><input type="checkbox" id="mon"> 카운트인 후 템포 감시 (마이크)</label><button id="monBtn">템포 감시 시작</button></div>
   <div class="cbtn"><button id="recBtn">● 녹음</button><button id="recList">녹음 확인</button></div>
+  <label class="auto"><input type="checkbox" id="autoRec"> 카운트인부터 자동 녹음 (클릭 소리 포함)</label>
   <div class="memo" id="cMemo"></div>
   <div class="rh"><b>기본 리듬</b>
     <div class="seg"><button data-v="staff" aria-pressed="true">악보</button><button data-v="grid" aria-pressed="false">그리드</button></div>
@@ -300,7 +301,7 @@ lamps();
 
 // ---------- audio ----------
 let cStyle=ls.get(CSK)||'2';$('cStyle').value=cStyle;$('cStyle').onchange=e=>{cStyle=e.target.value;ls.set(CSK,cStyle);if(running&&mode==='count')stop()};
-let out=null,ctx=null,noise=null,timer=null,next=0,tick=0,running=false,ending=false,mode='metro',countTotal=0,gs=0;const visQ=[];
+let out=null,recDest=null,recMicSrc=null,ctx=null,noise=null,timer=null,next=0,tick=0,running=false,ending=false,mode='metro',countTotal=0,gs=0;const visQ=[];
 function click(t,level){
   const o=ctx.createOscillator(),g=ctx.createGain();
   const f=st.snd==='beep'?[1600,1000,700][level]:[1250,880,620][level];
@@ -465,7 +466,8 @@ $('res').onchange=e=>{const s=cur();if(!s)return;const from=spbS(s);s.res=+e.tar
 $('pApply').onclick=()=>{const s=cur();if(!s)return;const pv=$('preset').value;if(pv!=='empty')s.res=pv==='16'?16:(pv==='shuffle'||pv==='trip')&&+s.unit!==8?12:8;const p=preset(pv,+s.beats,+s.unit,s.res===12);s.rhythm=s.rhythm.map(()=>({...p}));save();renderRhythm()};
 $('nBars').onchange=e=>{const s=cur(),n=+e.target.value;while(s.rhythm.length<n)s.rhythm.push({...s.rhythm[s.rhythm.length-1]});s.rhythm.length=n;save();renderRhythm()};
 $('gPlay').onclick=()=>toggle('groove');
-$('cCount').onclick=()=>toggle('count');
+$('cCount').onclick=()=>{if(running&&mode==='count')return stop();countWithRec()};
+async function countWithRec(){if($('autoRec').checked){if(rec)stopRec();ensureCtx().catch(()=>{});await startRec()}if(running)stop();start('count')}
 
 // ---------- songs ----------
 function render(){
@@ -487,7 +489,7 @@ $('list').onclick=e=>{
   if(!p)return;const s=songs.find(x=>x.id===p.dataset.id);if(!s)return;
   if(running)stop();sel=s.id;ls.set(SELK,sel);editing=false;apply(s);render();recCount();
   stopMon();if($('mon').checked)getMic().catch(()=>{});
-  if($('auto').checked)start('count');
+  if($('auto').checked)countWithRec();
   $('card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
 };
 function openEd(id){
@@ -524,7 +526,7 @@ $('mon').onchange=e=>{ls.set(MONK,e.target.checked?'1':'0');if(e.target.checked)
 $('sens').value=ls.get(SENK)||'1.5';$('resp').value=ls.get('drum-metro-resp')||'1';$('resp').onchange=e=>ls.set('drum-metro-resp',e.target.value);$('sens').onchange=e=>ls.set(SENK,e.target.value);
 let raw=[],pend=[],mic=null,micNode=null,monOn=false,monT0=0,onsets=[],hist=[],odf=[],prevE=[[0,0,0],[0,0,0]],lastOn=-1,monTimer=null,shown=null,pk={v:0,t:0,rise:false};
 function ensureCtx(){
-  if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();const lim=ctx.createDynamicsCompressor();lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.001;lim.release.value=.05;out=ctx.createGain();out.gain.value=1.6;out.connect(lim).connect(ctx.destination)}
+  if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();const lim=ctx.createDynamicsCompressor();lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.001;lim.release.value=.05;out=ctx.createGain();out.gain.value=1.6;out.connect(lim).connect(ctx.destination);recDest=ctx.createMediaStreamDestination();const rg=ctx.createGain();rg.gain.value=.35;lim.connect(rg).connect(recDest)}
   return ctx.resume();
 }
 function getMic(){
@@ -668,9 +670,10 @@ const mmss=s=>`${Math.floor(s/60)}:${pad(Math.floor(s%60))}`;
 let rec=null,recTimer=null;
 async function startRec(){
   const s=cur();if(!s)return;
-  try{await getMic()}catch(e){$('recBtn').textContent='마이크를 쓸 수 없어요';return}
+  try{await ensureCtx();await getMic()}catch(e){$('recBtn').textContent='마이크를 쓸 수 없어요';return}
+  if(!recMicSrc||recMicSrc._s!==mic){recMicSrc=ctx.createMediaStreamSource(mic);recMicSrc._s=mic;recMicSrc.connect(recDest)}
   const types=['audio/webm;codecs=opus','audio/mp4','audio/webm'],mime=types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||'';
-  let mr;try{mr=new MediaRecorder(mic,mime?{mimeType:mime,audioBitsPerSecond:96000}:{})}catch(e){$('recBtn').textContent='이 기기에서는 녹음할 수 없어요';return}
+  let mr;try{mr=new MediaRecorder(recDest.stream,mime?{mimeType:mime,audioBitsPerSecond:96000}:{})}catch(e){$('recBtn').textContent='이 기기에서는 녹음할 수 없어요';return}
   const chunks=[],start=new Date(),t0=performance.now(),monStart=ctx&&monOn?ctx.currentTime-monT0:null;
   mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
   mr.onstop=async()=>{
@@ -679,7 +682,7 @@ async function startRec(){
       if(hs.length)tempo={avg:hs.reduce((a,b)=>a+b,0)/hs.length,min:Math.min(...hs),max:Math.max(...hs)}}
     try{await recPut({id:'r'+start.getTime(),songId:s.id,title:s.title,date:stamp(start),dur,blob,mime:blob.type,target:+s.bpm,tempo});if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{})}
     catch(e){alertBox('녹음을 저장하지 못했어요. 저장 공간을 확인해 주세요.')}
-    rec=null;recUi();recCount();
+    if(rec&&rec.mr===mr)rec=null;recUi();recCount();
   };
   mr.start(1000);rec={mr,t0,songId:s.id};recUi();
   clearInterval(recTimer);recTimer=setInterval(recUi,500);
@@ -712,6 +715,7 @@ $('recClose').onclick=()=>$('recDlg').close();
 $('recItems').onclick=async e=>{const b=e.target.closest('[data-del]');if(!b)return;
   if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='정말 삭제';setTimeout(()=>{if(b.isConnected){b.dataset.armed='';b.textContent='삭제'}},3000);return}
   try{await recDel(b.dataset.del)}catch(e){}openRecs();recCount()};
+$('autoRec').checked=ls.get('drum-metro-autorec')!=='0';$('autoRec').onchange=e=>ls.set('drum-metro-autorec',e.target.checked?'1':'0');
 recCount();
 
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
