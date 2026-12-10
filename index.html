@@ -112,15 +112,21 @@ dialog form{display:grid;gap:10px}
 .inrow i{width:14px;height:14px;border-radius:50%;background:#30333a;flex:none}.inrow i.on{background:#ff6a1a;box-shadow:0 0 10px #ff6a1a}
 .lvl{flex:1;height:6px;border-radius:3px;background:#30333a;overflow:hidden}.lvl b{display:block;height:100%;width:0;background:#3ddc84}
 #lvCnt{min-width:5.5em;text-align:right;font-variant-numeric:tabular-nums}
+.recon{background:#e0262f!important;color:#fff!important;border-color:#e0262f!important}
+.recdot{text-align:center;color:#e0262f;font-weight:700;font-size:14px}
+.recdlg ul{gap:10px;max-height:70vh;overflow:auto}.rec{display:grid!important;gap:6px;padding:12px;grid-template-columns:minmax(0,1fr)!important}
+.rec>div:first-child{display:flex;justify-content:space-between;gap:8px}.rec span{font-size:13px;color:var(--mute)}
+.rec audio{width:100%}.ra{display:flex;gap:8px;justify-content:space-between}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){.lamps i{transition:none}}
 </style>
 </head>
 <body>
 <main>
-<h1>드럼 메트로놈 <small style="font-size:12px;font-weight:400;color:var(--mute)">버전 v8 · 12월 10일</small></h1>
+<h1>드럼 메트로놈 <small style="font-size:12px;font-weight:400;color:var(--mute)">버전 v9 · 12월 10일</small></h1>
 <section class="unit" aria-label="메트로놈">
   <div class="now" id="now">곡을 선택하지 않음</div>
+  <div class="recdot" id="recDot" hidden></div>
   <div class="bpm">
     <button class="round" id="minus" aria-label="BPM 1 내리기">−</button>
     <div><output id="bpmOut">120</output><small>BPM</small></div>
@@ -163,6 +169,7 @@ dialog form{display:grid;gap:10px}
   </div>
   <label class="cst">카운트인 소리<select id="cStyle"><option value="1">4분 클릭</option><option value="2">8분 클릭 (8비트)</option><option value="4">16분 클릭</option><option value="g">기본 리듬으로</option></select></label>
   <div class="cbtn"><label class="auto"><input type="checkbox" id="mon"> 카운트인 후 템포 감시 (마이크)</label><button id="monBtn">템포 감시 시작</button></div>
+  <div class="cbtn"><button id="recBtn">● 녹음</button><button id="recList">녹음 확인</button></div>
   <div class="memo" id="cMemo"></div>
   <div class="rh"><b>기본 리듬</b>
     <div class="seg"><button data-v="staff" aria-pressed="true">악보</button><button data-v="grid" aria-pressed="false">그리드</button></div>
@@ -190,6 +197,12 @@ dialog form{display:grid;gap:10px}
 <ul id="list"></ul>
 <p class="hint">목록과 리듬은 이 기기의 브라우저에 저장돼요. 처음 넣은 리듬은 기본 8비트라서 곡에 맞게 고쳐 주세요.</p>
 </main>
+
+<dialog id="recDlg" class="recdlg">
+  <div class="rh"><b id="recTitle">녹음</b><button id="recClose">닫기</button></div>
+  <p class="hint" id="recMsg"></p>
+  <ul id="recItems"></ul>
+</dialog>
 
 <dialog id="dlg">
   <form id="frm">
@@ -472,7 +485,7 @@ $('list').onclick=e=>{
   const p=e.target.closest('[data-id]'),ed=e.target.closest('[data-ed]');
   if(ed)return openEd(ed.dataset.ed);
   if(!p)return;const s=songs.find(x=>x.id===p.dataset.id);if(!s)return;
-  if(running)stop();sel=s.id;ls.set(SELK,sel);editing=false;apply(s);render();
+  if(running)stop();sel=s.id;ls.set(SELK,sel);editing=false;apply(s);render();recCount();
   stopMon();if($('mon').checked)getMic().catch(()=>{});
   if($('auto').checked)start('count');
   $('card').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
@@ -640,6 +653,66 @@ function monUi(){$('lvBtn').textContent=monOn?'■ 감시 정지':'▶ 다시 �
 $('lvBtn').onclick=()=>monOn?stopMon():startMon();
 $('monBtn').onclick=()=>monOn?stopMon():startMon();
 $('lvClose').onclick=()=>{stopMon();$('live').hidden=true};
+
+
+// ---------- recording (곡별 연주 녹음, IndexedDB에 저장) ----------
+let dbP=null;
+function db(){if(!dbP)dbP=new Promise((res,rej)=>{const q=indexedDB.open('drum-metro',1);q.onupgradeneeded=()=>{const s=q.result.createObjectStore('recs',{keyPath:'id'});s.createIndex('song','songId')};q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)});return dbP}
+async function recTx(mode,fn){const d=await db();return new Promise((res,rej)=>{const t=d.transaction('recs',mode),r=fn(t.objectStore('recs'));t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error)})}
+const recAll=songId=>recTx('readonly',s=>s.index('song').getAll(songId));
+const recPut=r=>recTx('readwrite',s=>s.put(r));
+const recDel=id=>recTx('readwrite',s=>s.delete(id));
+const pad=n=>String(n).padStart(2,'0');
+const stamp=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const mmss=s=>`${Math.floor(s/60)}:${pad(Math.floor(s%60))}`;
+let rec=null,recTimer=null;
+async function startRec(){
+  const s=cur();if(!s)return;
+  try{await getMic()}catch(e){$('recBtn').textContent='마이크를 쓸 수 없어요';return}
+  const types=['audio/webm;codecs=opus','audio/mp4','audio/webm'],mime=types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t))||'';
+  let mr;try{mr=new MediaRecorder(mic,mime?{mimeType:mime,audioBitsPerSecond:96000}:{})}catch(e){$('recBtn').textContent='이 기기에서는 녹음할 수 없어요';return}
+  const chunks=[],start=new Date(),t0=performance.now(),monStart=ctx&&monOn?ctx.currentTime-monT0:null;
+  mr.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  mr.onstop=async()=>{
+    const dur=(performance.now()-t0)/1000,blob=new Blob(chunks,{type:mr.mimeType||mime||'audio/webm'});
+    let tempo=null;if(monStart!=null||monOn){const from=monStart??0,hs=hist.filter(h=>h.t>=from).map(h=>h.b);
+      if(hs.length)tempo={avg:hs.reduce((a,b)=>a+b,0)/hs.length,min:Math.min(...hs),max:Math.max(...hs)}}
+    try{await recPut({id:'r'+start.getTime(),songId:s.id,title:s.title,date:stamp(start),dur,blob,mime:blob.type,target:+s.bpm,tempo});if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{})}
+    catch(e){alertBox('녹음을 저장하지 못했어요. 저장 공간을 확인해 주세요.')}
+    rec=null;recUi();recCount();
+  };
+  mr.start(1000);rec={mr,t0,songId:s.id};recUi();
+  clearInterval(recTimer);recTimer=setInterval(recUi,500);
+}
+function stopRec(){if(rec&&rec.mr.state!=='inactive')rec.mr.stop();clearInterval(recTimer)}
+function recUi(){
+  const on=!!rec;$('recBtn').classList.toggle('recon',on);
+  $('recBtn').textContent=on?`■ 녹음 정지 ${mmss((performance.now()-rec.t0)/1000)}`:'● 녹음';
+  $('recDot').hidden=!on;if(on)$('recDot').textContent=`● 녹음 중 ${mmss((performance.now()-rec.t0)/1000)}`;
+}
+async function recCount(){const s=cur();if(!s)return;try{const a=await recAll(s.id);$('recList').textContent=`녹음 확인 (${a.length})`}catch(e){$('recList').textContent='녹음 확인'}}
+function alertBox(t){$('recMsg').textContent=t}
+let urls=[];
+async function openRecs(){
+  const s=cur();if(!s)return;urls.forEach(u=>URL.revokeObjectURL(u));urls=[];
+  $('recTitle').textContent=s.title+' 녹음';$('recMsg').textContent='';
+  let a=[];try{a=await recAll(s.id)}catch(e){$('recMsg').textContent='녹음을 불러오지 못했어요.'}
+  a.sort((x,y)=>y.id.localeCompare(x.id));
+  $('recItems').innerHTML=a.length?a.map(r=>{const u=URL.createObjectURL(r.blob);urls.push(u);const ext=/mp4/.test(r.mime)?'m4a':'webm';
+    const tp=r.tempo?`<span>템포 평균 ${r.tempo.avg.toFixed(1)} (목표 ${esc(r.target)}) · ${r.tempo.min.toFixed(1)}~${r.tempo.max.toFixed(1)}</span>`:'';
+    return `<li class="rec"><div><b>${esc(r.date)}</b><span>${mmss(r.dur)}</span></div>${tp}<audio controls preload="metadata" src="${u}"></audio>
+      <div class="ra"><a class="btn" href="${u}" download="${esc(r.title)} ${esc(r.date.replace(':','-'))}.${ext}">파일로 저장</a><button data-del="${esc(r.id)}" class="del">삭제</button></div></li>`}).join('')
+    :'<li class="rec"><span>아직 녹음이 없어요. 곡 카드의 "● 녹음"을 눌러 녹음해 보세요.</span></li>';
+  $('recItems').querySelectorAll('audio').forEach(au=>au.addEventListener('loadedmetadata',()=>{if(au.duration===Infinity){au.currentTime=1e101;au.addEventListener('timeupdate',function f(){au.removeEventListener('timeupdate',f);au.currentTime=0})}}));
+  $('recDlg').showModal();
+}
+$('recBtn').onclick=()=>rec?stopRec():startRec();
+$('recList').onclick=openRecs;
+$('recClose').onclick=()=>$('recDlg').close();
+$('recItems').onclick=async e=>{const b=e.target.closest('[data-del]');if(!b)return;
+  if(b.dataset.armed!=='1'){b.dataset.armed='1';b.textContent='정말 삭제';setTimeout(()=>{if(b.isConnected){b.dataset.armed='';b.textContent='삭제'}},3000);return}
+  try{await recDel(b.dataset.del)}catch(e){}openRecs();recCount()};
+recCount();
 
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
