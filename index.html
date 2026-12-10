@@ -118,7 +118,7 @@ dialog form{display:grid;gap:10px}
 </head>
 <body>
 <main>
-<h1>드럼 메트로놈 <small style="font-size:12px;font-weight:400;color:var(--mute)">버전 v6 · 12월 10일</small></h1>
+<h1>드럼 메트로놈 <small style="font-size:12px;font-weight:400;color:var(--mute)">버전 v7 · 12월 10일</small></h1>
 <section class="unit" aria-label="메트로놈">
   <div class="now" id="now">곡을 선택하지 않음</div>
   <div class="bpm">
@@ -506,7 +506,7 @@ document.addEventListener('pointerdown',keepAwake);
 
 // ---------- live tempo monitor (마이크로 실시간 템포 감시) ----------
 const MONK='drum-metro-mon',SENK='drum-metro-sens';
-$('mon').checked=ls.get(MONK)==='1';
+$('mon').checked=ls.get(MONK)!=='0';
 $('mon').onchange=e=>{ls.set(MONK,e.target.checked?'1':'0');if(e.target.checked)getMic().catch(micFail)};
 $('sens').value=ls.get(SENK)||'1.5';$('sens').onchange=e=>ls.set(SENK,e.target.value);
 let raw=[],mic=null,micNode=null,monOn=false,monT0=0,onsets=[],hist=[],odf=[],prevE=[[0,0,0],[0,0,0]],lastOn=-1,monTimer=null,shown=null,pk={v:0,t:0,rise:false};
@@ -519,7 +519,7 @@ function getMic(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return Promise.reject(new Error('nomic'));
   return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}).then(s=>mic=s);
 }
-function micFail(){$('live').hidden=false;$('lvState').textContent='마이크를 쓸 수 없어요. 설치한 앱에서 마이크 권한을 허용해 주세요.';$('lvBpm').textContent='--'}
+function micFail(){$('live').hidden=false;$('live').scrollIntoView({block:'start'});$('lvState').textContent='마이크를 쓸 수 없어요. 설치한 앱에서 마이크 권한을 허용해 주세요.';$('lvBpm').textContent='--'}
 const WK=`class F extends AudioWorkletProcessor{constructor(){super();this.h=256;this.a=0;this.b=0;this.n=0;this.q=[]}
 process(inp){const c=inp[0];if(!c||!c.length)return true;const L=c[0],H=c[1]||c[0];
 for(let i=0;i<L.length;i++){this.a+=L[i]*L[i];this.b+=H[i]*H[i];if(++this.n===this.h){this.q.push(currentTime+i/sampleRate,this.a/this.h,this.b/this.h);this.a=0;this.b=0;this.n=0}}
@@ -606,6 +606,7 @@ async function startMon(){
   $('live').hidden=false;$('live').dataset.lv='';$('lvBpm').textContent='--';$('lvDiff').textContent='';$('lvSum').textContent='';
   $('lvTarget').textContent=`목표 ${st.bpm}`;$('lvState').textContent='소리를 기다리는 중…';
   clearInterval(monTimer);monTimer=setInterval(tickMon,500);monUi();drawGraph();
+  $('live').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
 }
 function stopMon(){
   if(!monOn)return;monOn=false;clearInterval(monTimer);
