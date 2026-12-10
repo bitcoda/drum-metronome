@@ -118,7 +118,7 @@ dialog form{display:grid;gap:10px}
 </head>
 <body>
 <main>
-<h1>드럼 메트로놈 <small style="font-size:12px;font-weight:400;color:var(--mute)">버전 v5 · 12월 10일</small></h1>
+<h1>드럼 메트로놈 <small style="font-size:12px;font-weight:400;color:var(--mute)">버전 v6 · 12월 10일</small></h1>
 <section class="unit" aria-label="메트로놈">
   <div class="now" id="now">곡을 선택하지 않음</div>
   <div class="bpm">
@@ -175,12 +175,12 @@ dialog form{display:grid;gap:10px}
   <div id="rTools" hidden>
     <div class="edit">
       <label>프리셋 (Preset)<select id="preset">
-        <option value="8">8비트</option><option value="16">16비트</option><option value="half">하프타임 (Half-time)</option><option value="disco">디스코 (Disco)</option><option value="empty">비우기</option>
+        <option value="8">8비트</option><option value="16">16비트</option><option value="half">하프타임 (Half-time)</option><option value="disco">디스코 (Disco)</option><option value="shuffle">셔플 (Shuffle, 셋잇단)</option><option value="trip">셋잇단 하이햇 (Triplet)</option><option value="empty">비우기</option>
       </select></label>
       <button id="pApply">적용</button>
       <label>마디 수<select id="nBars"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
     </div>
-    <label class="cst">그리드 칸<select id="res"><option value="8">8분음표 (한 마디 8칸)</option><option value="16">16분음표 (한 마디 16칸)</option></select></label>
+    <label class="cst">그리드 칸<select id="res"><option value="8">8분음표 (한 마디 8칸)</option><option value="16">16분음표 (한 마디 16칸)</option><option value="12">셋잇단 (Triplet, 한 박 3칸)</option></select></label>
     <p class="hint" id="meter"></p>
     <p class="hint">칸을 누르면 켜지고, 한 번 더 누르면 하이햇은 오픈(Open), 스네어는 고스트 노트(Ghost Note)가 돼요. 한 번 더 누르면 꺼져요.</p>
   </div>
@@ -230,11 +230,16 @@ const ROWS=[
 ];
 const beatLen=unit=>unit===8?2:4;
 const stepsPer=(beats,unit)=>beats*beatLen(unit);
+const spbS=s=>+s.unit===8?2:(s.res===12?3:4);
+const stepsS=s=>+s.beats*spbS(s);
+// convert a bar between per-beat resolutions
+function regrid(bar,from,to,n){const o={};ROWS.forEach(r=>{const a=Array(n).fill('0');[...bar[r.k]].forEach((v,i)=>{if(v!=='0'){const j=Math.round(i*to/from);if(j<n&&a[j]!=='1')a[j]=v}});o[r.k]=a.join('')});return o}
 const fix=(s,n)=>String(s||'').replace(/[^012]/g,'0').padEnd(n,'0').slice(0,n);
 function toStr(b){const o={};for(const k in b)o[k]=b[k].join('');return o}
-function preset(name,beats,unit){
-  const n=stepsPer(beats,unit),bl=beatLen(unit),b={};ROWS.forEach(r=>b[r.k]=Array(n).fill('0'));
+function preset(name,beats,unit,tri){
+  const bl=unit===8?2:(tri?3:4),n=beats*bl,b={};ROWS.forEach(r=>b[r.k]=Array(n).fill('0'));
   if(name==='empty')return toStr(b);
+  if(tri&&unit!==8){for(let k=0;k<beats;k++){const s=k*3;b.HH[s]='1';b.HH[s+2]='1';if(name==='trip')b.HH[s+1]='1';if(k%2===0)b.BD[s]='1';else b.SD[s]='1'}if(name==='shuffle'&&beats>=4)b.BD[2*3+2]='1';return toStr(b)}
   if(unit===8){const st8=name==='16'?1:2;for(let i=0;i<n;i+=st8)b.HH[i]=name==='disco'&&i%4===2?'2':'1';b.BD[0]='1';b.SD[Math.floor(n/2)]='1';if(name==='disco'||name==='16')b.BD[Math.floor(n/2)]='1';return toStr(b)}
   const step=name==='16'?1:2;
   for(let i=0;i<n;i+=step)b.HH[i]='1';
@@ -258,10 +263,11 @@ if(!Array.isArray(songs))songs=sample;
 songs=songs.filter(s=>s&&!['s1','s2','s3'].includes(s.id));
 for(const s of sample)if(!songs.some(x=>x.id===s.id))songs.push(s);
 function ensure(s){
-  const n=stepsPer(+s.beats,+s.unit);
   if(!Array.isArray(s.rhythm)||!s.rhythm.length)s.rhythm=[preset('8',+s.beats,+s.unit)];
+  if(![8,12,16].includes(s.res))s.res=s.rhythm.some(b=>b&&ROWS.some(r=>/^(..)*.[12]/.test(b[r.k]||'')))?16:8;
+  if(+s.unit===8&&s.res===12)s.res=8;
+  const n=stepsS(s);
   s.rhythm=s.rhythm.map(b=>{const o={};ROWS.forEach(r=>o[r.k]=fix(b&&b[r.k],n));return o});
-  if(s.res!==8&&s.res!==16)s.res=s.rhythm.some(b=>ROWS.some(r=>/^(..)*.[12]/.test(b[r.k])))?16:8;
 }
 songs.forEach(ensure);
 const save=()=>ls.set(KEY,JSON.stringify(songs));
@@ -313,12 +319,12 @@ function drum(k,v,t){
 function schedule(){
   while(running&&!ending&&next<ctx.currentTime+.12){
     if(mode==='groove'||(mode==='count'&&cStyle==='g')){
-      const s=cur();if(!s)break;const n=stepsPer(st.beats,st.unit),bars=s.rhythm;
-      if(mode==='count'&&gs>=countTotal*beatLen(st.unit)){ending=true;const left=next;setTimeout(()=>{if(ending){stop();countDone()}},Math.max(0,(left-ctx.currentTime)*1000)+60);break}
+      const s=cur();if(!s)break;const bl=spbS(s),n=st.beats*bl,bars=s.rhythm;
+      if(mode==='count'&&gs>=countTotal*bl){ending=true;const left=next;setTimeout(()=>{if(ending){stop();countDone()}},Math.max(0,(left-ctx.currentTime)*1000)+60);break}
       const bar=Math.floor(gs/n)%bars.length,i=gs%n;
       for(const r of ROWS){const v=bars[bar][r.k][i];if(v!=='0')drum(r.k,v,next)}
-      visQ.push({t:next,beat:Math.floor(i/beatLen(st.unit)),bar,step:i,cbar:mode==='count'?Math.floor(gs/n)+1:0});
-      next+=60/st.bpm/beatLen(st.unit);gs++;continue;
+      visQ.push({t:next,beat:Math.floor(i/bl),bar,step:i,cbar:mode==='count'?Math.floor(gs/n)+1:0});
+      next+=60/st.bpm/bl;gs++;continue;
     }
     const per=mode==='count'?+cStyle||1:st.sub,beatIdx=Math.floor(tick/per),beat=beatIdx%st.beats,isBeat=tick%per===0;
     if(mode==='count'&&beatIdx>=countTotal){ending=true;const left=next;setTimeout(()=>{if(ending){stop();countDone()}},Math.max(0,(left-ctx.currentTime)*1000)+60);break}
@@ -381,9 +387,9 @@ $('tap').onclick=()=>{const n=performance.now();taps=taps.filter(t=>n-t<2500);ta
   if(taps.length>1){const d=(taps[taps.length-1]-taps[0])/(taps.length-1);setBpm(60000/d)}};
 
 // ---------- notation ----------
-function staffSvg(bar,beats,unit){
-  const n=stepsPer(beats,unit),W=22,L=16,w=L+n*W+10,B=104,Y=p=>B-p*4;
-  const grp=unit===8&&beats%3===0?6:4;
+function staffSvg(bar,beats,unit,tri){
+  const n=bar.HH.length,W=tri?28:22,L=16,w=L+n*W+10,B=104,Y=p=>B-p*4;
+  const grp=tri?3:unit===8&&beats%3===0?6:4,BM=tri?2:4;
   let o=`<svg viewBox="0 0 ${w} 124" role="img" aria-label="드럼 악보 한 마디">`;
   for(let i=0;i<5;i++)o+=`<line x1="2" x2="${w-4}" y1="${B-i*8}" y2="${B-i*8}" stroke="#111" stroke-width="1"/>`;
   o+=`<line x1="${w-4}" x2="${w-4}" y1="${B-32}" y2="${B}" stroke="#111" stroke-width="1.5"/>`;
@@ -392,7 +398,7 @@ function staffSvg(bar,beats,unit){
     const g1=Math.min(n,g0+grp),ons=[];for(let i=g0;i<g1;i++)if(on(i).length)ons.push(i);
     const rx=i=>L+i*W+4;
     if(!ons.length){o+=`<text x="${rx(g0)}" y="${B-12}" font-family="Noto Music" font-size="26">𝄽</text>${g1-g0===6?`<circle cx="${rx(g0)+12}" cy="${B-14}" r="1.8"/>`:''}`;continue}
-    const gap=ons[0]-g0;if(gap)o+=`<text x="${rx(g0)}" y="${B-12}" font-family="Noto Music" font-size="24">${gap>=4?'𝄽':gap>=2?'𝄾':'𝄿'}</text>${gap===3?`<circle cx="${rx(g0)+11}" cy="${B-18}" r="1.8"/>`:''}`;
+    const gap=ons[0]-g0;if(gap)o+=`<text x="${rx(g0)}" y="${B-12}" font-family="Noto Music" font-size="24">${tri?(gap>=2?'𝄽':'𝄾'):gap>=4?'𝄽':gap>=2?'𝄾':'𝄿'}</text>${!tri&&gap===3?`<circle cx="${rx(g0)+11}" cy="${B-18}" r="1.8"/>`:''}`;
     let top=999;ons.forEach(i=>on(i).forEach(r=>top=Math.min(top,Y(r.p))));
     const beamY=top-26,notes=ons.map((i,j)=>({i,d:(ons[j+1]??g1)-i,x:L+i*W+8}));
     for(const nt of notes){
@@ -403,23 +409,24 @@ function staffSvg(bar,beats,unit){
         else o+=`<ellipse cx="${nt.x}" cy="${y}" rx="4.6" ry="3.4" transform="rotate(-20 ${nt.x} ${y})" fill="#111"/>`;
         if(v==='2'&&r.k==='SD')o+=`<text x="${nt.x-11}" y="${y+4}" font-size="11">(</text><text x="${nt.x+7}" y="${y+4}" font-size="11">)</text>`;
         if(v==='2'&&r.k==='HH')o+=`<circle cx="${nt.x+4}" cy="${beamY-9}" r="3" fill="none" stroke="#111" stroke-width="1.3"/>`;
-        if(nt.d===3||nt.d===6)o+=`<circle cx="${nt.x+9}" cy="${y-2}" r="1.6" fill="#111"/>`;
+        if(!tri&&(nt.d===3||nt.d===6))o+=`<circle cx="${nt.x+9}" cy="${y-2}" r="1.6" fill="#111"/>`;
       }
       o+=`<line x1="${nt.x+4}" x2="${nt.x+4}" y1="${low}" y2="${beamY}" stroke="#111" stroke-width="1.3"/>`;
     }
     let run=[];const flush=()=>{
-      if(run.length===1){const nt=run[0],sx=nt.x+4,fl=nt.d===1?2:1;for(let k=0;k<fl;k++)o+=`<path d="M${sx} ${beamY+k*6}q8 6 6 14" fill="none" stroke="#111" stroke-width="1.6"/>`}
+      if(run.length===1){const nt=run[0],sx=nt.x+4,fl=tri?1:nt.d===1?2:1;for(let k=0;k<fl;k++)o+=`<path d="M${sx} ${beamY+k*6}q8 6 6 14" fill="none" stroke="#111" stroke-width="1.6"/>`}
       else if(run.length>1){o+=`<rect x="${run[0].x+3.4}" y="${beamY}" width="${run[run.length-1].x-run[0].x+1.3}" height="3.6" fill="#111"/>`;
-        run.forEach((nt,j)=>{if(nt.d!==1)return;const nx=run[j+1],px=run[j-1];
+        run.forEach((nt,j)=>{if(tri||nt.d!==1)return;const nx=run[j+1],px=run[j-1];
           if(nx&&nx.d===1)o+=`<rect x="${nt.x+3.4}" y="${beamY+6}" width="${nx.x-nt.x+1.3}" height="3.6" fill="#111"/>`;
           else if(!(px&&px.d===1)){const x0=nx?nt.x+4:nt.x-4;o+=`<rect x="${x0}" y="${beamY+6}" width="8" height="3.6" fill="#111"/>`}});
       }run=[]};
-    for(const nt of notes){if(nt.d<4)run.push(nt);else flush()}flush();
+    for(const nt of notes){if(nt.d<BM)run.push(nt);else flush()}flush();
+    if(tri)o+=`<text x="${L+(g0+1)*W+8}" y="${beamY-5}" font-size="11" font-style="italic" text-anchor="middle">3</text>`;
   }
   return o+'</svg>';
 }
-function gridHtml(bar,bi,beats,unit,ro,res){
-  const n=stepsPer(beats,unit),bl=beatLen(unit),sd=res===8?2:1;
+function gridHtml(bar,bi,bl,ro,res){
+  const n=bar.HH.length,sd=res===8?2:1;
   let used=ro?ROWS.filter(r=>/[12]/.test(bar[r.k])):ROWS;if(!used.length)used=ROWS.filter(r=>['HH','SD','BD'].includes(r.k));
   const rows=used.map(r=>`<span class="lb">${r.n}</span>`+
     Array.from({length:n/sd},(_,j)=>{const i=j*sd,v=bar[r.k][i];return `<button class="${Math.floor(i/bl)%2?'':'bs'}${v!=='0'?' v'+v:''}" data-r="${r.k}" data-i="${i}" aria-label="${r.n} ${i+1}번째 칸">${v==='2'?r.alt||'':''}</button>`}).join('')).join('');
@@ -428,9 +435,9 @@ function gridHtml(bar,bi,beats,unit,ro,res){
 function renderRhythm(){
   const s=cur();if(!s)return;const b=+s.beats,u=+s.unit,v=editing?'grid':view;
   document.querySelectorAll('.seg button').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.v===v)));
-  $('rView').innerHTML=v==='staff'?`<div class="staff">${s.rhythm.map(bar=>staffSvg(bar,b,u)).join('')}</div>`
-    :s.rhythm.map((bar,i)=>gridHtml(bar,i,b,u,!editing,s.res)).join('');
-  $('rEdit').textContent=editing?'편집 끝':'리듬 편집';$('rTools').hidden=!editing;$('nBars').value=s.rhythm.length;$('res').value=s.res;$('meter').textContent=`이 곡은 ${b}/${u} 박자 기준으로 그려요. 한 마디는 ${stepsPer(b,u)/(s.res===8?2:1)}칸이에요.`+(u===8&&b%3?' 단위가 8이라 칸 수가 적어요. 4/4 곡이면 곡 편집에서 단위를 4로 바꿔 주세요.':'');
+  $('rView').innerHTML=v==='staff'?`<div class="staff">${s.rhythm.map(bar=>staffSvg(bar,b,u,s.res===12)).join('')}</div>`
+    :s.rhythm.map((bar,i)=>gridHtml(bar,i,spbS(s),!editing,s.res)).join('');
+  $('rEdit').textContent=editing?'편집 끝':'리듬 편집';$('rTools').hidden=!editing;$('nBars').value=s.rhythm.length;$('res').value=s.res;$('meter').textContent=`이 곡은 ${b}/${u} 박자 기준으로 그려요. 한 마디는 ${stepsS(s)/(s.res===8?2:1)}칸이에요.`+(u===8&&b%3?' 단위가 8이라 칸 수가 적어요. 4/4 곡이면 곡 편집에서 단위를 4로 바꿔 주세요.':'');
 }
 $('rView').onclick=e=>{
   const c=e.target.closest('.grid:not(.ro) button');if(!c)return;const s=cur(),bi=+c.closest('.grid').dataset.bar,r=ROWS.find(x=>x.k===c.dataset.r),i=+c.dataset.i;
@@ -441,8 +448,8 @@ $('rView').onclick=e=>{
 };
 document.querySelector('.seg').onclick=e=>{const b=e.target.closest('button');if(!b)return;view=b.dataset.v;editing=false;renderRhythm()};
 $('rEdit').onclick=()=>{editing=!editing;renderRhythm()};
-$('res').onchange=e=>{const s=cur();if(!s)return;s.res=+e.target.value;save();renderRhythm()};
-$('pApply').onclick=()=>{const s=cur();if(!s)return;const pv=$('preset').value,p=preset(pv,+s.beats,+s.unit);if(pv!=='empty')s.res=pv==='16'?16:8;s.rhythm=s.rhythm.map(()=>({...p}));save();renderRhythm()};
+$('res').onchange=e=>{const s=cur();if(!s)return;const from=spbS(s);s.res=+e.target.value;if(+s.unit===8&&s.res===12)s.res=8;const to=spbS(s);if(from!==to)s.rhythm=s.rhythm.map(b=>regrid(b,from,to,+s.beats*to));save();renderRhythm()};
+$('pApply').onclick=()=>{const s=cur();if(!s)return;const pv=$('preset').value;if(pv!=='empty')s.res=pv==='16'?16:(pv==='shuffle'||pv==='trip')&&+s.unit!==8?12:8;const p=preset(pv,+s.beats,+s.unit,s.res===12);s.rhythm=s.rhythm.map(()=>({...p}));save();renderRhythm()};
 $('nBars').onchange=e=>{const s=cur(),n=+e.target.value;while(s.rhythm.length<n)s.rhythm.push({...s.rhythm[s.rhythm.length-1]});s.rhythm.length=n;save();renderRhythm()};
 $('gPlay').onclick=()=>toggle('groove');
 $('cCount').onclick=()=>toggle('count');
