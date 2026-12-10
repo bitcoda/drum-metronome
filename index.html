@@ -106,7 +106,7 @@ dialog form{display:grid;gap:10px}
 .meter b{position:absolute;left:50%;top:-6px;width:6px;height:26px;margin-left:-3px;border-radius:3px;background:#fff;box-shadow:0 0 8px #000;transition:left .3s}
 .lvlab{display:flex;justify-content:space-between;font-size:12px;color:#9a9ca4;margin-top:6px}
 .live .fig{position:relative;height:130px;margin-top:10px}.live .fig canvas{position:absolute;inset:0;width:100%;height:100%;color:#f1efe9}
-.live .hint{color:#c9cbd1}.live .go{margin-top:8px}.live .cst{margin:0;color:#9a9ca4}.live select{background:#22242a;color:#f1efe9;border-color:#33363e}
+.live .hint{color:#c9cbd1}.live .go{margin-top:8px;grid-template-columns:minmax(0,1fr) auto auto}.live .cst{margin:0;color:#9a9ca4}.live select{background:#22242a;color:#f1efe9;border-color:#33363e}
 @media(prefers-reduced-motion:reduce){.meter b{transition:none}}
 .inrow{display:flex;align-items:center;gap:8px;font-size:12px;color:#9a9ca4;margin:2px 0 12px}
 .inrow i{width:14px;height:14px;border-radius:50%;background:#30333a;flex:none}.inrow i.on{background:#ff6a1a;box-shadow:0 0 10px #ff6a1a}
@@ -118,7 +118,7 @@ dialog form{display:grid;gap:10px}
 </head>
 <body>
 <main>
-<h1>드럼 메트로놈 <small style="font-size:12px;font-weight:400;color:var(--mute)">버전 v7 · 12월 10일</small></h1>
+<h1>드럼 메트로놈 <small style="font-size:12px;font-weight:400;color:var(--mute)">버전 v8 · 12월 10일</small></h1>
 <section class="unit" aria-label="메트로놈">
   <div class="now" id="now">곡을 선택하지 않음</div>
   <div class="bpm">
@@ -152,7 +152,7 @@ dialog form{display:grid;gap:10px}
   <div class="lvlab"><span>느려짐 −8%</span><span id="lvTarget"></span><span>+8% 빨라짐</span></div>
   <div class="fig"><canvas id="lvGraph"></canvas></div>
   <p class="hint" id="lvSum"></p>
-  <div class="go"><button id="lvBtn">■ 감시 정지</button><label class="cst">감도<select id="sens"><option value="2">낮음</option><option value="1.5">보통</option><option value="1.1">높음</option></select></label></div>
+  <div class="go"><button id="lvBtn">■ 감시 정지</button><label class="cst">반응<select id="resp"><option value="1">빠르게 (1마디)</option><option value="2">안정적으로 (2마디)</option></select></label><label class="cst">감도<select id="sens"><option value="2">낮음</option><option value="1.5">보통</option><option value="1.1">높음</option></select></label></div>
 </section>
 
 <section class="card" id="card" hidden aria-label="선택한 곡">
@@ -508,8 +508,8 @@ document.addEventListener('pointerdown',keepAwake);
 const MONK='drum-metro-mon',SENK='drum-metro-sens';
 $('mon').checked=ls.get(MONK)!=='0';
 $('mon').onchange=e=>{ls.set(MONK,e.target.checked?'1':'0');if(e.target.checked)getMic().catch(micFail)};
-$('sens').value=ls.get(SENK)||'1.5';$('sens').onchange=e=>ls.set(SENK,e.target.value);
-let raw=[],mic=null,micNode=null,monOn=false,monT0=0,onsets=[],hist=[],odf=[],prevE=[[0,0,0],[0,0,0]],lastOn=-1,monTimer=null,shown=null,pk={v:0,t:0,rise:false};
+$('sens').value=ls.get(SENK)||'1.5';$('resp').value=ls.get('drum-metro-resp')||'1';$('resp').onchange=e=>ls.set('drum-metro-resp',e.target.value);$('sens').onchange=e=>ls.set(SENK,e.target.value);
+let raw=[],pend=[],mic=null,micNode=null,monOn=false,monT0=0,onsets=[],hist=[],odf=[],prevE=[[0,0,0],[0,0,0]],lastOn=-1,monTimer=null,shown=null,pk={v:0,t:0,rise:false};
 function ensureCtx(){
   if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();const lim=ctx.createDynamicsCompressor();lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.001;lim.release.value=.05;out=ctx.createGain();out.gain.value=1.6;out.connect(lim).connect(ctx.destination)}
   return ctx.resume();
@@ -551,36 +551,58 @@ function feed(q){
   const cut=ctx.currentTime-20;while(onsets.length&&onsets[0].t<cut)onsets.shift();
 }
 // tempo search near the target, then a line fit of hits to the beat grid
-function estimate(target,W,prev){
-  const now=ctx.currentTime,os=onsets.filter(o=>o.t>now-W);if(os.length<6)return null;
-  let best=null;
-  for(let b=target*.8;b<=target*1.2;b+=.1){const T=60/b;let c1=0,s1=0,c2=0,s2=0,sw=0;
-    for(const o of os){const ph=2*Math.PI*o.t/T;c1+=o.w*Math.cos(ph);s1+=o.w*Math.sin(ph);c2+=o.w*Math.cos(2*ph);s2+=o.w*Math.sin(2*ph);sw+=o.w}
-    let sc=(Math.hypot(c1,s1)+.5*Math.hypot(c2,s2))/sw;if(prev)sc*=.75+.25*Math.exp(-(((b-prev)/(.04*prev))**2)/2);if(!best||sc>best.sc)best={b,sc,ph:Math.atan2(s1,c1)}}
-  if(best.b<target*.81||best.b>target*1.19)return null;
-  let T=60/best.b,t0=best.ph/(2*Math.PI)*T;
+// groove template: where hits fall inside one beat, from the song's basic rhythm
+function template(){
+  const s=cur(),m=new Map();
+  if(s&&s.rhythm){const spb=spbS(s);for(const bar of s.rhythm)for(const r of ROWS){const w=(r.k==='BD'||r.k==='SD')?1.5:1;[...bar[r.k]].forEach((v,i)=>{if(v!=='0'){const p=(i%spb)/spb;m.set(p,(m.get(p)||0)+w)}})}}
+  if(!m.size){m.set(0,1);m.set(.5,.5)}
+  if(!m.has(0))m.set(0,.5);
+  const P=[...m].map(([p,a])=>({p,a})).sort((x,y)=>x.p-y.p),mx=Math.max(...P.map(x=>x.a));P.forEach(x=>x.a/=mx);
+  let gap=1;for(let i=0;i<P.length;i++)gap=Math.min(gap,((P[(i+1)%P.length].p-P[i].p)+1)%1||1);
+  const G=new Set([1,2]);for(let i=0;i<P.length;i++)G.add(+((((P[(i+1)%P.length].p-P[i].p)+1)%1||1).toFixed(4)));
+  return {P,gap,G:[...G]};
+}
+const HM=6;
+function estimate(target,W,prev,tp){
+  const now=ctx.currentTime,os=onsets.filter(o=>o.t>now-W);if(os.length<5)return null;
+  const g=[],C=[];let norm=0,sw=0;for(const o of os)sw+=o.w;
+  for(let h=1;h<=HM;h++){g[h]=Math.exp(-((2*Math.PI*h*.03)**2)/2);let re=0,im=0;for(const q of tp.P){re+=q.a*Math.cos(2*Math.PI*h*q.p);im+=q.a*Math.sin(2*Math.PI*h*q.p)}C[h]=[re,im];norm+=g[h]*Math.hypot(re,im)}
+  norm*=sw;let best=null;const zr=new Float64Array(HM+1),zi=new Float64Array(HM+1);
+  for(let b=target*.8;b<=target*1.2;b*=1.001){
+    const T=60/b;zr.fill(0);zi.fill(0);
+    for(const o of os){const th=2*Math.PI*o.t/T,c=Math.cos(th),s=Math.sin(th);let pr=1,pi=0;for(let h=1;h<=HM;h++){const nr=pr*c-pi*s;pi=pr*s+pi*c;pr=nr;zr[h]+=o.w*pr;zi[h]+=o.w*pi}}
+    for(let f=0;f<48;f++){const ph=f/48;let sc=0;
+      for(let h=1;h<=HM;h++){const a=-2*Math.PI*h*ph,er=Math.cos(a),ei=Math.sin(a);const xr=zr[h]*C[h][0]+zi[h]*C[h][1],xi=zi[h]*C[h][0]-zr[h]*C[h][1];sc+=g[h]*(xr*er-xi*ei)}
+      sc/=norm;if(prev)sc*=.75+.25*Math.exp(-(((b-prev)/(.04*prev))**2)/2);
+      if(!best||sc>best.sc)best={b,sc,ph}}
+  }
+  if(!best||best.b<target*.81||best.b>target*1.19)return null;
+  let T=60/best.b,t0=best.ph*T;const tol=Math.min(.12,.4*tp.gap);
   for(let it=0;it<2;it++){
-    let n=0,sk=0,st2=0,skk=0,skt=0,sw=0;
-    for(const o of os){const k=Math.round((o.t-t0)/T),r=o.t-t0-k*T;if(Math.abs(r)>.12*T)continue;const w=o.w;sw+=w;sk+=w*k;st2+=w*o.t;skk+=w*k*k;skt+=w*k*o.t;n++}
-    if(n<5)break;const den=sw*skk-sk*sk;if(Math.abs(den)<1e-9)break;
-    const Tn=(sw*skt-sk*st2)/den;if(Tn<T*.9||Tn>T*1.1)break;t0=(st2-Tn*sk)/sw;T=Tn;
+    let n=0,sk=0,st2=0,skk=0,skt=0,sw2=0;
+    for(const o of os){const x=(o.t-t0)/T,k=Math.floor(x);let pos=null,dm=9;
+      for(const q of tp.P)for(const kk of [k-1,k,k+1]){const d=Math.abs(x-(kk+q.p));if(d<dm){dm=d;pos=kk+q.p}}
+      if(dm>tol)continue;const w=o.w;sw2+=w;sk+=w*pos;st2+=w*o.t;skk+=w*pos*pos;skt+=w*pos*o.t;n++}
+    if(n<4)break;const den=sw2*skk-sk*sk;if(Math.abs(den)<1e-9)break;
+    const Tn=(sw2*skt-sk*st2)/den;if(Tn<T*.9||Tn>T*1.1)break;t0=(st2-Tn*sk)/sw2;T=Tn;
   }
   return {bpm:60/T,conf:best.sc};
 }
 function hit(){hits++;$('lvCnt').textContent='타격 '+hits;const h=$('lvHit');h.classList.add('on');clearTimeout(hitT);hitT=setTimeout(()=>h.classList.remove('on'),90)}
-// fallback: tempo from recent hit gaps when it is too far from the target to lock
-function roughBpm(target){
+// fallback: tempo from recent hit gaps, read through the groove's own gaps
+function roughBpm(target,tp){
   const os=onsets.filter(o=>o.t>ctx.currentTime-6);if(os.length<5)return null;
-  const g=[];for(let i=1;i<os.length;i++)g.push(os[i].t-os[i-1].t);g.sort((a,b)=>a-b);let b=60/g[g.length>>1];
-  while(b>target*1.45)b/=2;while(b<target/1.45)b*=2;return b;
+  const gs=[];for(let i=1;i<os.length;i++)gs.push(os[i].t-os[i-1].t);gs.sort((a,b)=>a-b);const bi=60/gs[gs.length>>1];
+  let b=null;for(const d of tp.G)for(const f of [1,2,.5]){const c=bi*d*f;if(b==null||Math.abs(c-target)<Math.abs(b-target))b=c}return b;
 }
-function rough(target){const b=roughBpm(target);if(b&&Math.abs(b-target)/target>.19){$('lvState').textContent=`대략 ${b.toFixed(0)} BPM으로 들려요. 목표 ${target}와 차이가 커서 측정하지 않아요.`;return true}return false}
+function rough(target,tp){const b=roughBpm(target,tp);if(b&&Math.abs(b-target)/target>.19){$('lvState').textContent=`대략 ${b.toFixed(0)} BPM으로 들려요. 목표 ${target}와 차이가 커서 측정하지 않아요.`;return true}return false}
 function tickMon(){
-  if(!monOn)return;const target=st.bpm,W=Math.max(5,2*st.beats*60/target);
-  const e=estimate(target,W,shown??target),el=ctx.currentTime-monT0;
-  if(!e||e.conf<.2||el<W*.9){$('lvState').textContent=onsets.length?'박을 찾는 중…':'소리를 기다리는 중…';rough(target);return}
-  {const rb=roughBpm(target);if(rb&&Math.abs(rb-target)/target>.19&&Math.abs(rb-e.bpm)/e.bpm>.1){rough(target);return}}
-  raw.push(e.bpm);if(raw.length>5)raw.shift();if(shown==null&&(raw.length<3||Math.abs(raw[raw.length-1]-raw[raw.length-2])/target>.03||Math.abs(raw[raw.length-2]-raw[raw.length-3])/target>.03)){$('lvState').textContent='박을 찾는 중…';return}const md=[...raw].sort((a,b)=>a-b)[raw.length>>1];shown=shown==null?md:shown*.5+md*.5;hist.push({t:el,b:shown});
+  if(!monOn)return;const target=st.bpm,tp=template(),W=Math.max(3,(+$('resp').value)*st.beats*60/target);
+  const e=estimate(target,W,shown??target,tp),el=ctx.currentTime-monT0;
+  if(!e||e.conf<.15||el<W*.9){$('lvState').textContent=onsets.length?'박을 찾는 중…':'소리를 기다리는 중…';rough(target,tp);return}
+  {const rb=roughBpm(target,tp);if(rb&&Math.abs(rb-target)/target>.19&&Math.abs(rb-e.bpm)/e.bpm>.1){rough(target,tp);return}}
+  if(shown!=null&&Math.abs(e.bpm-shown)/shown>.04){pend.push(e.bpm);if(pend.length<6||Math.abs(pend[pend.length-1]-pend[pend.length-6])/shown>.03)return;raw=[...pend.slice(-3)];pend=[]}else pend=[];
+  raw.push(e.bpm);if(raw.length>3)raw.shift();if(shown==null&&(raw.length<3||Math.abs(raw[2]-raw[1])/target>.03||Math.abs(raw[1]-raw[0])/target>.03)){$('lvState').textContent='박을 찾는 중…';return}const md=[...raw].sort((a,b)=>a-b)[raw.length>>1];shown=shown==null?md:shown*.4+md*.6;hist.push({t:el,b:shown});
   const d=shown-target,pc=d/target*100,a=Math.abs(pc);
   $('lvBpm').textContent=shown.toFixed(1);
   $('lvDiff').textContent=(d>=0?'+':'')+d.toFixed(1)+(a<2?' 안정':d>0?' 빨라짐':' 느려짐');
@@ -602,10 +624,10 @@ function drawGraph(){
 const roG=new ResizeObserver(drawGraph);roG.observe(cv);
 async function startMon(){
   try{await ensureCtx();await getMic();await buildMic()}catch(e){micFail();return}
-  onsets=[];hist=[];odf=[];raw=[];shown=null;hits=0;$('lvCnt').textContent='타격 0';lastOn=-1;prevE=[[0,0,0],[0,0,0]];pk={v:0,t:0,rise:false};monT0=ctx.currentTime;monOn=true;
+  onsets=[];hist=[];odf=[];raw=[];pend=[];shown=null;hits=0;$('lvCnt').textContent='타격 0';lastOn=-1;prevE=[[0,0,0],[0,0,0]];pk={v:0,t:0,rise:false};monT0=ctx.currentTime;monOn=true;
   $('live').hidden=false;$('live').dataset.lv='';$('lvBpm').textContent='--';$('lvDiff').textContent='';$('lvSum').textContent='';
   $('lvTarget').textContent=`목표 ${st.bpm}`;$('lvState').textContent='소리를 기다리는 중…';
-  clearInterval(monTimer);monTimer=setInterval(tickMon,500);monUi();drawGraph();
+  clearInterval(monTimer);monTimer=setInterval(tickMon,250);monUi();drawGraph();
   $('live').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
 }
 function stopMon(){
