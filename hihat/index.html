@@ -7,8 +7,8 @@
 <meta name="claude:search" content="Tempo measurement comparison for drummers: the same microphone input, recording or audio file goes through two tempo trackers side by side. The existing kick and snare onset matcher against the song's groove, and a new hi-hat centred tracker that predicts each beat and follows it like a phase-locked loop, bridging fills and showing how far the band has drifted ahead or behind the target tempo in beats.">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#16171a">
-<link rel="icon" href="../icons/icon-192.png">
-<link rel="apple-touch-icon" href="../icons/apple-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-180.png">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet">
 <style>
 /* Same rack-unit look as the metronome: graphite panel, orange = existing method, cyan = new hi-hat method */
@@ -71,8 +71,8 @@ thead th{color:var(--ink)}
 </head>
 <body>
 <main>
-<h1>템포 측정 비교 <small>버전 v1 · 12월 10일</small></h1>
-<p class="sub">같은 소리를 두 방식으로 동시에 재요. <b style="color:var(--a)">기존 방식</b>(킥·스네어 + 곡 리듬 맞추기)과 <b style="color:var(--b)">새 방식</b>(하이햇 중심 + 박 예측 연속 추적). <a href="../">← 메트로놈</a></p>
+<h1>템포 측정 비교 <small>버전 v1.1 · 12월 12일</small></h1>
+<p class="sub">같은 소리를 두 방식으로 동시에 재요. <b style="color:var(--a)">기존 방식</b>(킥·스네어 + 곡 리듬 맞추기)과 <b style="color:var(--b)">새 방식</b>(하이햇 중심 + 박 예측 연속 추적). <a href="../">← 메트로놈</a> <button id="inst" hidden style="min-height:32px;font-size:13px;margin-left:6px">이 앱 설치</button></p>
 
 <section class="card" aria-label="설정">
   <label>곡<select id="song"></select></label>
@@ -452,7 +452,8 @@ $('fPlay').onclick=()=>fileBuf&&startLive('play',fileBuf);
 $('fFast').onclick=()=>fileBuf&&fastAnalyse(fileBuf,`파일 빠른 분석`);
 
 pickSong();draw();
-if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('../sw.js',{scope:'../'}).catch(()=>{});
+let dp=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;$('inst').hidden=false});$('inst').onclick=()=>{if(dp){dp.prompt();dp=null;$('inst').hidden=true}};
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
 </body>
